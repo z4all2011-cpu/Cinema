@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>سينما بارتي — الانضمام للغرفة</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0b0b0f;
+      color: #f4f4f8;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 20px;
+      text-align: center;
+    }
+    .card {
+      max-width: 420px;
+      width: 100%;
+      background: #16161f;
+      border: 1px solid #2b2b3d;
+      border-radius: 16px;
+      padding: 28px 20px;
+    }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { color: #b4b4c7; font-size: 14px; line-height: 1.6; }
+    .code {
+      display: inline-block;
+      margin: 12px 0;
+      padding: 8px 18px;
+      background: #232334;
+      border-radius: 10px;
+      font-size: 22px;
+      font-weight: bold;
+      letter-spacing: 3px;
+      color: #c084fc;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      margin-top: 12px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .primary { background: #7c3aed; color: #fff; }
+    .secondary { background: #262636; color: #e2e2ee; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>سينما بارتي</h1>
+    <p id="status">جاري فتح التطبيق والانضمام للغرفة...</p>
+    <div id="roomBox" class="code" style="display:none;"></div>
+    <a id="openBtn" class="btn primary" href="#" style="display:none;">فتح التطبيق والانضمام الآن</a>
+    <a class="btn secondary" href="https://github.com/z4all2011-cpu/Cinema/releases/latest">تحميل تطبيق سينما بارتي (APK)</a>
+  </div>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const room = (params.get('room') || params.get('roomId') || params.get('code') || '').trim().toUpperCase();
+    if (room) {
+      const deepLink = 'cinemaparty://join?room=' + encodeURIComponent(room);
+      document.getElementById('roomBox').style.display = 'inline-block';
+      document.getElementById('roomBox').textContent = room;
+      const openBtn = document.getElementById('openBtn');
+      openBtn.style.display = 'block';
+      openBtn.href = deepLink;
+      window.location.href = deepLink;
+    } else {
+      document.getElementById('status').textContent = 'لم يتم تحديد كود غرفة في الرابط. يمكنك تحميل التطبيق وإدخال الكود يدوياً.';
+    }
+  </script>
+</body>
+</html>

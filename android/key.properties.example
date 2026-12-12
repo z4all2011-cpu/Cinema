@@ -1,0 +1,18 @@
+# Copy this file to `key.properties` (same folder, git-ignored) and fill it in.
+# Without key.properties the release build falls back to the DEBUG key with a warning.
+#
+# 1) Create a keystore once (keep it + passwords safe; losing it means you can never
+#    ship an update that installs over your existing release):
+#
+#      keytool -genkeypair -v -keystore android\app\release-keystore.jks ^
+#              -alias upload -keyalg RSA -keysize 2048 -validity 10000
+#
+# 2) Show its SHA-256 fingerprint (needed for docs/.well-known/assetlinks.json):
+#
+#      powershell -File tool\print_release_sha256.ps1
+#
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+# Relative to android/app (Gradle `file()`), or an absolute path:
+storeFile=release-keystore.jks

@@ -1,0 +1,6 @@
+{
+  "version": "1.0.5",
+  "build": 5,
+  "apkUrl": "https://github.com/z4all2011-cpu/Cinema/releases/download/v1.0.5/app-release.apk",
+  "notes": "إصلاح crash عند الخروج بعد تشغيل الحلقة، إضافة تحكم بحجم الترجمة (حجم - / حجم +)، تحسين قائمة عرض الترجمات بأسماء اللغات العربية، بناء APKs للإصدار v1.0.5"
+}
