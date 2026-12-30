@@ -12,9 +12,11 @@ import 'package:app_links/app_links.dart';
 import 'models/stremio_models.dart';
 import 'screens/media_detail_sheet.dart';
 import 'services/app_update_service.dart';
+import 'services/break_game_controller.dart';
 import 'services/stremio_service.dart';
 import 'services/stream_resolver_service.dart';
 import 'services/watch_party_sync_service.dart';
+import 'widgets/break_game_tab.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,6 +62,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   final _resolver = StreamResolverService();
   final _sync = WatchPartySyncService();
   final _updater = AppUpdateService();
+  late final _breakGame = BreakGameController(sync: _sync);
 
   late final Player _player = Player(
     configuration: const PlayerConfiguration(
@@ -104,6 +107,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   // مقياس سرعة الإنترنت (يعتمد على سرعة التورنت الفعلية عند وجود تحميل نشط)
   String _networkSpeedText = 'لا يوجد تحميل نشط';
   bool _isBuffering = false;
+  bool _isPlaying = false;
 
   bool _isRemoteAction = false;
   Timer? _remoteLockTimer;
@@ -127,6 +131,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   Future<void> _initAll() async {
     await _configureAndroidAudioAndNetwork();
     await _stremio.init();
+    unawaited(_breakGame.init());
     _pickDefaultCatalog();
 
     _subs.add(_resolver.progressStream.listen((p) {
@@ -146,6 +151,9 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
     _subs.add(_sync.events.listen(_handleSyncEvent));
 
     _subs.add(_player.stream.playing.listen((playing) {
+      if (mounted && _isPlaying != playing) {
+        setState(() => _isPlaying = playing);
+      }
       if (_isRemoteAction || !_sync.canControlPlayback) return;
       _sync.sendEvent({
         'type': 'sync',
@@ -953,6 +961,9 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
       _resolver.dispose();
     } catch (_) {}
     try {
+      _breakGame.dispose();
+    } catch (_) {}
+    try {
       _sync.dispose();
     } catch (_) {}
     try {
@@ -1119,6 +1130,41 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                   ],
                 ),
               ),
+            // زر "استراحة سريعة" عند الإيقاف المؤقت أو التحميل دون تعطيل المشغل
+            if (((_nowPlayingTitle != null && (!_isPlaying || _isBuffering)) ||
+                    _resolvingStream) &&
+                _tabIndex != 3)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Material(
+                  color: const Color(0xFF7C3AED).withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(20),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => setState(() => _tabIndex = 3),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.sports_esports_outlined,
+                              size: 14, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'استراحة سريعة',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
             ),
           ),
@@ -1222,6 +1268,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                 _buildLibraryTab(),
                 _buildAddonsTab(),
                 _buildChatTab(),
+                BreakGameTab(controller: _breakGame, onToast: _showToast),
               ],
             ),
           ),
@@ -1234,6 +1281,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
           NavigationDestination(icon: Icon(Icons.movie_filter_outlined), label: 'المكتبة'),
           NavigationDestination(icon: Icon(Icons.extension_outlined), label: 'إضافات Stremio'),
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'الدردشة'),
+          NavigationDestination(icon: Icon(Icons.sports_esports_outlined), label: 'استراحة'),
         ],
       ),
     );
