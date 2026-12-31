@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>دعوة لمشاهدة فيلم معاً — سينما بارتي</title>
+  <meta name="description" content="اضغط على الرابط للانضمام فوراً إلى غرفة المشاهدة في تطبيق سينما بارتي." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="دعوة لمشاهدة فيلم معاً — سينما بارتي" />
+  <meta property="og:description" content="افتح تطبيق سينما بارتي للانضمام فوراً إلى غرفة المشاهدة المتزامنة." />
+  <meta property="og:url" content="https://z4all2011-cpu.github.io/Cinema/join/" />
+  <meta name="theme-color" content="#0B0B0F" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at top, #1f1233 0%, #0b0b0f 65%);
+      color: #f4f4f8;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      text-align: center;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #16161f;
+      border: 1px solid #2b2740;
+      border-radius: 22px;
+      padding: 28px 22px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(124, 58, 237, 0.18);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      color: #d8b4fe;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.2px;
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      color: #b4b4c7;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .room-box {
+      background: #101018;
+      border: 1px dashed rgba(167, 139, 250, 0.45);
+      border-radius: 14px;
+      padding: 14px;
+      margin: 0 0 18px;
+    }
+    .room-label {
+      font-size: 11px;
+      color: #9ca3af;
+      margin-bottom: 4px;
+    }
+    .room-code {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: 5px;
+      color: #c084fc;
+      direction: ltr;
+      user-select: all;
+    }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: none;
+      text-decoration: none;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+      font-family: inherit;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(135deg, #7c3aed, #9333ea);
+      color: #ffffff;
+      margin-bottom: 10px;
+    }
+    .btn-secondary {
+      background: #232334;
+      color: #e9d5ff;
+      border: 1px solid #35324a;
+      margin-bottom: 16px;
+    }
+    .download-link {
+      display: inline-block;
+      color: #a78bfa;
+      font-size: 13px;
+      text-decoration: none;
+      padding: 6px 10px;
+    }
+    .download-link:hover { text-decoration: underline; }
+    .toast {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #86efac;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">🎬 سينما بارتي</div>
+    <h1>دعوة لمشاهدة فيلم معاً</h1>
+    <p id="statusText" class="subtitle">جاري فتح تطبيق سينما بارتي والانضمام للغرفة...</p>
+
+    <div id="roomBox" class="room-box" style="display: none;">
+      <div class="room-label">كود الغرفة</div>
+      <div id="roomCode" class="room-code"></div>
+    </div>
+
+    <a id="openAppBtn" class="btn btn-primary" href="#" style="display: none;">فتح في سينما بارتي</a>
+    <button id="copyCodeBtn" class="btn btn-secondary" type="button" style="display: none;">نسخ كود الغرفة</button>
+
+    <a class="download-link" href="https://github.com/z4all2011-cpu/Cinema/releases/latest">
+      ليس لديك التطبيق؟ حمّل آخر إصدار
+    </a>
+    <div id="toast" class="toast"></div>
+  </main>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var raw = params.get("room") || params.get("roomId") || params.get("code") || "";
+      var room = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (room.length < 4 || room.length > 12) {
+        room = "";
+      }
+
+      var statusText = document.getElementById("statusText");
+      var roomBox = document.getElementById("roomBox");
+      var roomCodeEl = document.getElementById("roomCode");
+      var openAppBtn = document.getElementById("openAppBtn");
+      var copyCodeBtn = document.getElementById("copyCodeBtn");
+      var toastEl = document.getElementById("toast");
+
+      if (!room) {
+        statusText.textContent = "لم يتم العثور على كود غرفة صالح في الرابط. يمكنك فتح التطبيق وإدخال الكود يدوياً.";
+        return;
+      }
+
+      var encodedRoom = encodeURIComponent(room);
+      var fallbackUrl = encodeURIComponent(
+        "https://z4all2011-cpu.github.io/Cinema/join/?room=" + encodedRoom + "&fallback=1"
+      );
+      var intentUri =
+        "intent://join?room=" + encodedRoom +
+        "#Intent;scheme=cinemaparty;package=com.cinemaparty.cinema_party_app;" +
+        "S.browser_fallback_url=" + fallbackUrl + ";end";
+      var schemeUri = "cinemaparty://join?room=" + encodedRoom;
+      var isAndroid = /android/i.test(navigator.userAgent || "");
+
+      roomBox.style.display = "block";
+      roomCodeEl.textContent = room;
+      openAppBtn.style.display = "flex";
+      copyCodeBtn.style.display = "flex";
+      openAppBtn.href = isAndroid ? intentUri : schemeUri;
+
+      openAppBtn.addEventListener("click", function (e) {
+        if (!isAndroid) return;
+        e.preventDefault();
+        window.location.href = intentUri;
+      });
+
+      copyCodeBtn.addEventListener("click", function () {
+        function done() {
+          toastEl.textContent = "تم نسخ كود الغرفة (" + room + ") ✓";
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(room).then(done).catch(function () {
+            fallbackCopy(room, done);
+          });
+        } else {
+          fallbackCopy(room, done);
+        }
+      });
+
+      function fallbackCopy(text, cb) {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+        cb();
+      }
+
+      // محاولة فتح التطبيق تلقائياً مرة واحدة فقط (تجنب حلقة إعادة التوجيه عند الرجوع لـ fallback)
+      if (params.get("fallback") === "1") {
+        statusText.textContent = "اضغط على الزر بالأسفل لفتح سينما بارتي أو حمّل التطبيق أولاً.";
+      } else {
+        setTimeout(function () {
+          window.location.href = isAndroid ? intentUri : schemeUri;
+        }, 120);
+      }
+    })();
+  </script>
+</body>
+</html>
