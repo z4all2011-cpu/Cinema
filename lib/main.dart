@@ -112,6 +112,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   bool _isRemoteAction = false;
   Timer? _remoteLockTimer;
   Timer? _driftTimer;
+  Timer? _startupUpdateTimer;
+  AppUpdateInfo? _availableUpdate;
   final List<StreamSubscription> _subs = [];
 
   // دعوة الغرفة التلقائية — منع التكرار عند إعادة البناء
@@ -181,6 +183,10 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
     if (_pendingRoomId != null) {
       unawaited(_handlePendingRoom());
     }
+
+    _startupUpdateTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_checkForUpdateSilently());
+    });
 
     await _loadCatalog();
   }
@@ -797,12 +803,101 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
       ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
   }
 
-  Future<void> _showUpdateDialog() async {
+  Future<void> _checkForUpdateSilently() async {
+    try {
+      final info = await _updater.checkForUpdate();
+      if (!mounted || !info.hasUpdate) return;
+      setState(() => _availableUpdate = info);
+      final shouldPrompt = await _updater.shouldPromptForUpdate(info);
+      if (shouldPrompt && mounted) {
+        await _showStartupUpdatePrompt(info);
+      }
+    } catch (_) {
+      // تجاهل أخطاء الشبكة أو انتهاء المهلة بصمت عند بدء التشغيل
+    }
+  }
+
+  Future<void> _showStartupUpdatePrompt(AppUpdateInfo info) async {
+    final sizeLabel = info.formattedApkSize;
+    final notesSummary = info.notes.trim();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF16161F),
+        title: Row(
+          children: [
+            const Icon(Icons.system_update, color: Colors.purpleAccent, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'يتوفر تحديث جديد (v${info.latestVersion})',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (sizeLabel != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'حجم ملف التحديث: $sizeLabel',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFFD8B4FE)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Text(
+                notesSummary.isNotEmpty
+                    ? notesSummary
+                    : 'يتضمن هذا الإصدار تحسينات في الأداء والاستقرار.',
+                style: TextStyle(fontSize: 12, height: 1.5, color: Colors.grey.shade300),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await _updater.dismissVersion(info.latestVersion);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('لاحقاً'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showUpdateDialog(initialInfo: info, autoStartDownload: true);
+            },
+            icon: const Icon(Icons.download_for_offline, size: 18),
+            label: const Text('تحديث الآن'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showUpdateDialog({
+    AppUpdateInfo? initialInfo,
+    bool autoStartDownload = false,
+  }) async {
     final pkg = await _updater.getCurrentPackageInfo();
     final directUrlCtrl = TextEditingController();
-    AppUpdateInfo? foundInfo;
-    String statusMsg = 'اضغط "فحص التحديثات" للتحقق من وجود إصدار أحدث.';
+    AppUpdateInfo? foundInfo = initialInfo ?? _availableUpdate;
+    String statusMsg = foundInfo != null && foundInfo.hasUpdate
+        ? 'يتوفر إصدار جديد v${foundInfo.latestVersion}${foundInfo.formattedApkSize != null ? ' (${foundInfo.formattedApkSize})' : ''}!\n${foundInfo.notes}'
+        : 'اضغط "فحص التحديثات" للتحقق من وجود إصدار أحدث.';
     bool busy = false;
+    bool autoStarted = false;
     double? downloadProgress;
 
     if (!mounted) return;
@@ -811,6 +906,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           Future<void> installFromUrl(String url, {String? expectedSha256}) async {
+            if (!ctx.mounted) return;
             setDialogState(() {
               busy = true;
               downloadProgress = 0.0;
@@ -819,9 +915,12 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
             try {
               final res = await _updater.downloadAndInstallApk(
                 url,
-                onProgress: (p) => setDialogState(() => downloadProgress = p),
+                onProgress: (p) {
+                  if (ctx.mounted) setDialogState(() => downloadProgress = p);
+                },
                 expectedSha256: expectedSha256,
               );
+              if (!ctx.mounted) return;
               setDialogState(() {
                 busy = false;
                 downloadProgress = null;
@@ -830,12 +929,28 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                     : 'تم فتح شاشة التثبيت!';
               });
             } catch (e) {
+              if (!ctx.mounted) return;
               setDialogState(() {
                 busy = false;
                 downloadProgress = null;
                 statusMsg = e.toString().replaceFirst('Exception: ', '');
               });
             }
+          }
+
+          if (autoStartDownload &&
+              !autoStarted &&
+              foundInfo != null &&
+              foundInfo!.apkUrl.isNotEmpty) {
+            autoStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted && !busy) {
+                unawaited(installFromUrl(
+                  foundInfo!.apkUrl,
+                  expectedSha256: foundInfo!.sha256,
+                ));
+              }
+            });
           }
 
           return AlertDialog(
@@ -871,14 +986,21 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                             });
                             try {
                               final info = await _updater.checkForUpdate();
+                              if (mounted) {
+                                setState(() {
+                                  _availableUpdate = info.hasUpdate ? info : null;
+                                });
+                              }
+                              if (!ctx.mounted) return;
                               setDialogState(() {
                                 foundInfo = info;
                                 busy = false;
                                 statusMsg = info.hasUpdate
-                                    ? 'يتوفر إصدار جديد v${info.latestVersion}!\n${info.notes}'
+                                    ? 'يتوفر إصدار جديد v${info.latestVersion}${info.formattedApkSize != null ? ' (${info.formattedApkSize})' : ''}!\n${info.notes}'
                                     : 'لديك أحدث إصدار بالفعل (v${info.latestVersion}).';
                               });
                             } catch (e) {
+                              if (!ctx.mounted) return;
                               setDialogState(() {
                                 busy = false;
                                 statusMsg = e.toString().replaceFirst('Exception: ', '');
@@ -947,6 +1069,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
     }
     _driftTimer?.cancel();
     _remoteLockTimer?.cancel();
+    _startupUpdateTimer?.cancel();
     _linkSub?.cancel();
     try {
       _stremio.dispose();
@@ -1000,9 +1123,15 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'تحديث التطبيق',
+            tooltip: _availableUpdate != null
+                ? 'يتوفر تحديث جديد (v${_availableUpdate!.latestVersion})'
+                : 'تحديث التطبيق',
             onPressed: _showUpdateDialog,
-            icon: const Icon(Icons.system_update_outlined),
+            icon: Badge(
+              isLabelVisible: _availableUpdate != null,
+              backgroundColor: Colors.redAccent,
+              child: const Icon(Icons.system_update_outlined),
+            ),
           ),
           ValueListenableBuilder<RoomConnectionState>(
             valueListenable: _sync.connectionState,

@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdateInfo {
   final String latestVersion;
@@ -12,6 +13,7 @@ class AppUpdateInfo {
   final String notes;
   final bool hasUpdate;
   final String? sha256;
+  final int? apkSizeBytes;
 
   const AppUpdateInfo({
     required this.latestVersion,
@@ -20,11 +22,20 @@ class AppUpdateInfo {
     required this.notes,
     required this.hasUpdate,
     this.sha256,
+    this.apkSizeBytes,
   });
+
+  String? get formattedApkSize {
+    final bytes = apkSizeBytes;
+    if (bytes == null || bytes <= 0) return null;
+    final mb = bytes / (1024 * 1024);
+    return '${mb.toStringAsFixed(1)} MB';
+  }
 }
 
 class AppUpdateService {
   static const _channel = MethodChannel('com.cinemaparty/updater');
+  static const dismissedVersionKey = 'dismissed_update_version';
   static const defaultManifestUrl =
       'https://raw.githubusercontent.com/z4all2011-cpu/Cinema/main/update.json';
   static const defaultReleasesApiUrl =
@@ -76,15 +87,54 @@ class AppUpdateService {
     final tag = (rel['tag_name'] ?? '').toString().replaceFirst(RegExp(r'^[vV]'), '');
     final assets = (rel['assets'] as List?) ?? const [];
     final supportedAbis = await _getSupportedAbis();
-    final apkUrl = selectApkUrlForAbis(assets, supportedAbis);
+    final picked = selectApkAssetForAbis(assets, supportedAbis);
+    final body = (rel['body'] ?? '').toString();
 
     return AppUpdateInfo(
       latestVersion: tag.isEmpty ? currentVer : tag,
       latestBuild: currentBuild,
-      apkUrl: apkUrl,
-      notes: (rel['body'] ?? '').toString(),
-      hasUpdate: apkUrl.isNotEmpty && _isSemverNewer(tag, currentVer),
+      apkUrl: picked.url,
+      notes: body,
+      hasUpdate: picked.url.isNotEmpty && _isSemverNewer(tag, currentVer),
+      sha256: extractSha256FromNotes(body),
+      apkSizeBytes: picked.sizeBytes,
     );
+  }
+
+  Future<String?> getDismissedVersion() async {
+    final prefs = await SharedPreferences.getInstance();
+    final v = prefs.getString(dismissedVersionKey)?.trim();
+    return (v != null && v.isNotEmpty) ? v : null;
+  }
+
+  Future<void> dismissVersion(String version) async {
+    final normalized = version.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    if (normalized.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(dismissedVersionKey, normalized);
+  }
+
+  static bool shouldShowStartupPrompt({
+    required AppUpdateInfo info,
+    required String? dismissedVersion,
+  }) {
+    if (!info.hasUpdate) return false;
+    final dismissed = dismissedVersion?.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    if (dismissed == null || dismissed.isEmpty) return true;
+    return _isSemverNewer(info.latestVersion, dismissed);
+  }
+
+  Future<bool> shouldPromptForUpdate(AppUpdateInfo info) async {
+    final dismissed = await getDismissedVersion();
+    return shouldShowStartupPrompt(info: info, dismissedVersion: dismissed);
+  }
+
+  static String? extractSha256FromNotes(String notes) {
+    final match = RegExp(
+      r'SHA-?256\s*:\s*([0-9a-fA-F]{64})',
+      caseSensitive: false,
+    ).firstMatch(notes);
+    return match?.group(1);
   }
 
   /// يستعلم عن معالجات الهاتف المدعومة من الجسر الأصلي (أندرويد فقط)، مع احتياط آمن.
@@ -103,35 +153,45 @@ class AppUpdateService {
   /// يرتب الاختيار حسب أولوية السيدز في [supportedAbis] (مثلاً arm64-v8a قبل armeabi-v7a قبل x86_64)،
   /// ثم يعود إلى ملف universel (`app-release.apk`) ثم أول ملف .apk إن لم يوجد توافق.
   static String selectApkUrlForAbis(List<dynamic> assets, List<String> supportedAbis) {
-    final abiToUrl = <String, String>{};
-    String? firstApkUrl;
-    String? universalUrl;
+    return selectApkAssetForAbis(assets, supportedAbis).url;
+  }
+
+  static ({String url, int? sizeBytes}) selectApkAssetForAbis(
+    List<dynamic> assets,
+    List<String> supportedAbis,
+  ) {
+    final abiToAsset = <String, ({String url, int? sizeBytes})>{};
+    ({String url, int? sizeBytes})? firstApk;
+    ({String url, int? sizeBytes})? universalApk;
     for (final a in assets) {
       if (a is! Map) continue;
       final name = (a['name'] ?? '').toString();
       final url = (a['browser_download_url'] ?? '').toString();
       if (!name.toLowerCase().endsWith('.apk') || url.isEmpty) continue;
-      firstApkUrl ??= url;
+      final rawSize = a['size'];
+      final sizeBytes = rawSize is int ? rawSize : int.tryParse('$rawSize');
+      final record = (url: url, sizeBytes: sizeBytes);
+      firstApk ??= record;
       final lower = name.toLowerCase();
       if (lower.contains('universal') || name == 'app-release.apk') {
-        universalUrl ??= url;
+        universalApk ??= record;
       }
       for (final abi in supportedAbis) {
         if (lower.contains(abi.toLowerCase())) {
-          abiToUrl.putIfAbsent(abi, () => url);
+          abiToAsset.putIfAbsent(abi, () => record);
           break;
         }
       }
     }
-    // أولوية السيدرز المدعومة من الهاتف (ترتيب Build.SUPPORTED_ABIS)
+    // أولوية المعماريات المدعومة من الهاتف (ترتيب Build.SUPPORTED_ABIS)
     for (final abi in supportedAbis) {
-      final url = abiToUrl[abi];
-      if (url != null && url.isNotEmpty) return url;
+      final match = abiToAsset[abi];
+      if (match != null && match.url.isNotEmpty) return match;
     }
-    // الاحتياط: ملف universel ثم أول ملف .apk وُجد
-    if (universalUrl != null && universalUrl.isNotEmpty) return universalUrl;
-    if (firstApkUrl != null && firstApkUrl.isNotEmpty) return firstApkUrl;
-    return '';
+    // الاحتياط: ملف universal ثم أول ملف .apk وُجد
+    if (universalApk != null && universalApk.url.isNotEmpty) return universalApk;
+    if (firstApk != null && firstApk.url.isNotEmpty) return firstApk;
+    return (url: '', sizeBytes: null);
   }
 
   String normalizeDirectApkUrl(String raw) {
