@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
@@ -40,11 +41,14 @@ class WatchPartySyncService {
   Stream<Map<String, dynamic>> get events => _eventController.stream;
 
   static const int _maxChatEntries = 200;
+  static const int _maxRecentMsgIds = 200;
+  static const int _maxClockSkewMs = 120 * 1000;
   static final _aesGcm = AesGcm.with256bits();
 
   MqttServerClient? _client;
   StreamSubscription? _updatesSub;
   Timer? _heartbeatTimer;
+  final LinkedHashSet<String> _seenMsgIds = LinkedHashSet<String>();
 
   String? roomCode;
   bool isHost = false;
@@ -146,6 +150,19 @@ class WatchPartySyncService {
       }
     };
 
+    client.onAutoReconnected = () {
+      if (roomCode == null) return;
+      connectionState.value = RoomConnectionState.connected;
+      statusText.value = isHost ? 'غرفة $roomCode (المضيف)' : 'غرفة $roomCode (الضيف)';
+      try {
+        client.subscribe(_topic, MqttQos.atLeastOnce);
+      } catch (_) {}
+      sendEvent({'type': 'hello', 'isHost': isHost});
+      if (!isHost) {
+        sendEvent({'type': 'request_state'});
+      }
+    };
+
     try {
       await client.connect();
       if (client.connectionStatus?.state != MqttConnectionState.connected) {
@@ -159,8 +176,8 @@ class WatchPartySyncService {
           final msg = event.payload as MqttPublishMessage;
           final raw = MqttPublishPayload.bytesToStringAsString(msg.payload.message);
           final data = await _decryptEnvelope(raw);
-          if (data == null || data['senderId'] == clientNonce) continue;
-          _handleIncoming(data);
+          if (data == null) continue;
+          processIncomingPayload(data);
         }
       });
 
@@ -176,12 +193,39 @@ class WatchPartySyncService {
     }
   }
 
+  /// يفحص الرسالة الواردة ضد إعادة البث (Replay) وانحراف الوقت (±120 ثانية) قبل معالجتها.
+  @visibleForTesting
+  bool processIncomingPayload(
+    Map<String, dynamic> data, {
+    DateTime? nowUtc,
+  }) {
+    if (data['senderId'] == clientNonce) return false;
+
+    final msgId = data['msgId']?.toString();
+    if (msgId == null || msgId.isEmpty) return false;
+    if (_seenMsgIds.contains(msgId)) return false;
+
+    final sentAtMs = (data['sentAtMs'] as num?)?.toInt();
+    if (sentAtMs == null) return false;
+    final currentMs = (nowUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
+    if ((currentMs - sentAtMs).abs() > _maxClockSkewMs) return false;
+
+    _seenMsgIds.add(msgId);
+    while (_seenMsgIds.length > _maxRecentMsgIds) {
+      _seenMsgIds.remove(_seenMsgIds.first);
+    }
+
+    _handleIncoming(data);
+    return true;
+  }
+
   void _handleIncoming(Map<String, dynamic> data) {
     final type = data['type']?.toString();
     final senderId = data['senderId']?.toString();
     if (type == 'hello') {
       peerConnected.value = true;
-      if (!isHost && data['isHost'] == true && senderId != null) {
+      // قفل hostSenderId فور تثبيته لأول مرة لمنع انتحال المضيف برسائل hello مزورة
+      if (!isHost && data['isHost'] == true && senderId != null && hostSenderId == null) {
         hostSenderId = senderId;
       }
       _appendSystemMessage('انضم صديقك إلى الغرفة!');
@@ -194,7 +238,7 @@ class WatchPartySyncService {
       }
     } else if (type == 'hello_ack') {
       peerConnected.value = true;
-      if (!isHost && data['isHost'] == true && senderId != null) {
+      if (!isHost && data['isHost'] == true && senderId != null && hostSenderId == null) {
         hostSenderId = senderId;
       }
     } else if (type == 'ping') {
@@ -205,7 +249,7 @@ class WatchPartySyncService {
         latencyMs.value = (DateTime.now().millisecondsSinceEpoch - ts).clamp(1, 9999);
       }
     } else if (type == 'host_lock') {
-      if (hostSenderId == null || senderId == hostSenderId) {
+      if (hostSenderId != null && senderId == hostSenderId) {
         hostLocked.value = data['locked'] == true;
       }
     } else if (type == 'chat') {
@@ -222,7 +266,7 @@ class WatchPartySyncService {
   bool isSenderAuthorized(Map<String, dynamic> data) {
     if (!hostLocked.value) return true;
     final senderId = data['senderId']?.toString();
-    return hostSenderId == null || senderId == hostSenderId;
+    return hostSenderId != null && senderId == hostSenderId;
   }
 
   void sendEvent(Map<String, dynamic> payload) {
@@ -239,6 +283,8 @@ class WatchPartySyncService {
     final enriched = {
       ...payload,
       'senderId': clientNonce,
+      'msgId': _randomId(16),
+      'sentAtMs': DateTime.now().toUtc().millisecondsSinceEpoch,
     };
     final cipherJson = await _encryptEnvelope(enriched);
     final currentClient = _client;
@@ -296,6 +342,7 @@ class WatchPartySyncService {
     _client = null;
     roomCode = null;
     hostSenderId = null;
+    _seenMsgIds.clear();
     peerConnected.value = false;
     latencyMs.value = null;
     connectionState.value = RoomConnectionState.disconnected;
@@ -314,6 +361,7 @@ class WatchPartySyncService {
     _client = null;
     roomCode = null;
     hostSenderId = null;
+    _seenMsgIds.clear();
     _eventController.close();
   }
 }

@@ -204,6 +204,8 @@ class BreakGameSessionState {
   final BreakPlayerAnswer? myAnswer;
   final BreakPlayerAnswer? partnerAnswer;
   final SecretRevealPhase phase;
+  final int completedRounds;
+  final int matchedRounds;
 
   const BreakGameSessionState({
     required this.sessionId,
@@ -215,12 +217,17 @@ class BreakGameSessionState {
     this.myAnswer,
     this.partnerAnswer,
     required this.phase,
+    this.completedRounds = 0,
+    this.matchedRounds = 0,
   });
 
   String? get currentItemId =>
       (cardIndex >= 0 && cardIndex < deckOrder.length) ? deckOrder[cardIndex] : null;
 
   bool get isRevealed => phase == SecretRevealPhase.revealed;
+
+  int? get compatibilityPercent =>
+      completedRounds > 0 ? ((matchedRounds / completedRounds) * 100).round() : null;
 
   BreakGameSessionState copyWith({
     String? sessionId,
@@ -234,6 +241,8 @@ class BreakGameSessionState {
     BreakPlayerAnswer? partnerAnswer,
     bool clearPartnerAnswer = false,
     SecretRevealPhase? phase,
+    int? completedRounds,
+    int? matchedRounds,
   }) {
     return BreakGameSessionState(
       sessionId: sessionId ?? this.sessionId,
@@ -245,6 +254,8 @@ class BreakGameSessionState {
       myAnswer: clearMyAnswer ? null : (myAnswer ?? this.myAnswer),
       partnerAnswer: clearPartnerAnswer ? null : (partnerAnswer ?? this.partnerAnswer),
       phase: phase ?? this.phase,
+      completedRounds: completedRounds ?? this.completedRounds,
+      matchedRounds: matchedRounds ?? this.matchedRounds,
     );
   }
 

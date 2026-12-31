@@ -28,13 +28,29 @@ class BreakNotebookStorage {
     }
   }
 
-  Future<List<BreakNotebookEntry>> saveEntry(BreakNotebookEntry entry) async {
+  static bool isSameContent(BreakNotebookEntry a, BreakNotebookEntry b) {
+    return a.mode == b.mode &&
+        a.prompt.trim() == b.prompt.trim() &&
+        (a.myAnswer ?? '').trim() == (b.myAnswer ?? '').trim() &&
+        (a.partnerAnswer ?? '').trim() == (b.partnerAnswer ?? '').trim();
+  }
+
+  Future<({List<BreakNotebookEntry> entries, bool wasDuplicate})> saveEntryIfUnique(
+    BreakNotebookEntry entry,
+  ) async {
     final existing = await loadEntries();
-    final filtered = existing.where((e) => e.id != entry.id).toList();
-    final updated = [entry, ...filtered];
+    if (existing.any((e) => e.id == entry.id || isSameContent(e, entry))) {
+      return (entries: existing, wasDuplicate: true);
+    }
+    final updated = [entry, ...existing];
     final capped = updated.length > maxEntries ? updated.sublist(0, maxEntries) : updated;
     await _persist(capped);
-    return capped;
+    return (entries: capped, wasDuplicate: false);
+  }
+
+  Future<List<BreakNotebookEntry>> saveEntry(BreakNotebookEntry entry) async {
+    final res = await saveEntryIfUnique(entry);
+    return res.entries;
   }
 
   Future<List<BreakNotebookEntry>> deleteEntry(String id) async {

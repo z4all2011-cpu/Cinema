@@ -81,6 +81,13 @@ android {
             )
         }
     }
+
+    packaging {
+        jniLibs {
+            // ضغط مكتبات .so داخل الـ APK لخفض حجم التنزيل بأكثر من النصف (~19 MB بدل ~44 MB)
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {

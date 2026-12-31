@@ -25,6 +25,8 @@ class BreakGameController extends ChangeNotifier {
   BreakGameSessionState _state;
   List<BreakNotebookEntry> _notebookEntries = [];
   bool _notebookLoaded = false;
+  bool _hasUnreadGameActivity = false;
+  bool _lastSaveWasDuplicate = false;
   int _sessionSeq = 0;
 
   BreakGameController({
@@ -62,6 +64,14 @@ class BreakGameController extends ChangeNotifier {
   BreakGameSessionState get state => _state;
   List<BreakNotebookEntry> get notebookEntries => List.unmodifiable(_notebookEntries);
   bool get notebookLoaded => _notebookLoaded;
+  bool get hasUnreadGameActivity => _hasUnreadGameActivity;
+  bool get lastSaveWasDuplicate => _lastSaveWasDuplicate;
+
+  void clearUnreadActivity() {
+    if (!_hasUnreadGameActivity) return;
+    _hasUnreadGameActivity = false;
+    notifyListeners();
+  }
 
   bool get isRoomConnected =>
       isConnectedOverride?.call() ??
@@ -124,6 +134,8 @@ class BreakGameController extends ChangeNotifier {
       clearMyAnswer: true,
       clearPartnerAnswer: true,
       phase: SecretRevealPhase.answering,
+      completedRounds: 0,
+      matchedRounds: 0,
     );
     notifyListeners();
   }
@@ -245,9 +257,14 @@ class BreakGameController extends ChangeNotifier {
           phase: SecretRevealPhase.handoffToPartner,
         );
       } else if (_state.phase == SecretRevealPhase.partnerAnswering) {
-        _state = _state.copyWith(
+        final next = _state.copyWith(
           partnerAnswer: answer,
           phase: SecretRevealPhase.revealed,
+        );
+        final matched = computeRoundMatch(next);
+        _state = next.copyWith(
+          completedRounds: next.completedRounds + 1,
+          matchedRounds: next.matchedRounds + (matched ? 1 : 0),
         );
       }
       notifyListeners();
@@ -256,10 +273,19 @@ class BreakGameController extends ChangeNotifier {
 
     // وضع الغرفة المتزامنة أو الفردي:
     final partnerReady = _state.partnerAnswer?.ready == true;
-    _state = _state.copyWith(
+    final wasAlreadyRevealed = _state.isRevealed;
+    var next = _state.copyWith(
       myAnswer: answer,
       phase: partnerReady ? SecretRevealPhase.revealed : SecretRevealPhase.waitingPartner,
     );
+    if (partnerReady && !wasAlreadyRevealed) {
+      final matched = computeRoundMatch(next);
+      next = next.copyWith(
+        completedRounds: next.completedRounds + 1,
+        matchedRounds: next.matchedRounds + (matched ? 1 : 0),
+      );
+    }
+    _state = next;
     notifyListeners();
 
     if (isSyncedRoomMode) {
@@ -330,8 +356,8 @@ class BreakGameController extends ChangeNotifier {
       if (deck.isEmpty) return;
 
       final safeIndex = cardIndex.clamp(0, deck.length - 1);
-      final sameRound =
-          _state.sessionId == sessionId && _state.cardIndex == safeIndex;
+      final sameSession = _state.sessionId == sessionId;
+      final sameRound = sameSession && _state.cardIndex == safeIndex;
 
       _state = BreakGameSessionState(
         sessionId: sessionId,
@@ -343,7 +369,10 @@ class BreakGameController extends ChangeNotifier {
         myAnswer: sameRound ? _state.myAnswer : null,
         partnerAnswer: sameRound ? _state.partnerAnswer : null,
         phase: sameRound ? _state.phase : SecretRevealPhase.answering,
+        completedRounds: sameSession ? _state.completedRounds : 0,
+        matchedRounds: sameSession ? _state.matchedRounds : 0,
       );
+      _hasUnreadGameActivity = true;
       notifyListeners();
       return;
     }
@@ -360,10 +389,20 @@ class BreakGameController extends ChangeNotifier {
       if (!partnerAns.hasValue) return;
 
       final myReady = _state.myAnswer?.ready == true;
-      _state = _state.copyWith(
+      final wasAlreadyRevealed = _state.isRevealed;
+      var next = _state.copyWith(
         partnerAnswer: partnerAns,
         phase: myReady ? SecretRevealPhase.revealed : _state.phase,
       );
+      if (myReady && !wasAlreadyRevealed) {
+        final matched = computeRoundMatch(next);
+        next = next.copyWith(
+          completedRounds: next.completedRounds + 1,
+          matchedRounds: next.matchedRounds + (matched ? 1 : 0),
+        );
+      }
+      _state = next;
+      _hasUnreadGameActivity = true;
       notifyListeners();
       return;
     }
@@ -497,9 +536,11 @@ class BreakGameController extends ChangeNotifier {
       savedAt: DateTime.now(),
     );
 
-    _notebookEntries = await _notebookStorage.saveEntry(entry);
+    final saveRes = await _notebookStorage.saveEntryIfUnique(entry);
+    _lastSaveWasDuplicate = saveRes.wasDuplicate;
+    _notebookEntries = saveRes.entries;
     notifyListeners();
-    return entry;
+    return saveRes.wasDuplicate ? null : entry;
   }
 
   Future<void> deleteNotebookEntry(String id) async {

@@ -50,6 +50,15 @@ class TorrentBridge(private val context: Context) :
     @Volatile
     private var pendingStartTask: ScheduledFuture<*>? = null
 
+    init {
+        // تنظيف تلقائي لملفات الكاش المتبقية من جلسات سابقة (مثل إغلاق مفاجئ أو كراش) عند بدء التطبيق
+        controlExecutor.execute {
+            if (activeSessionId == 0L) {
+                cleanupOldSessionDirs("")
+            }
+        }
+    }
+
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
     }

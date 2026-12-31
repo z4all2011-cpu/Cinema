@@ -41,7 +41,9 @@ class _BreakGameTabState extends State<BreakGameTab> {
 
   Future<void> _saveCurrent() async {
     final saved = await widget.controller.saveCurrentToNotebook();
-    if (saved != null) {
+    if (widget.controller.lastSaveWasDuplicate) {
+      widget.onToast('محفوظ مسبقاً في دفترنا ✓');
+    } else if (saved != null) {
       widget.onToast('تم الحفظ في دفترنا');
     }
   }
@@ -388,6 +390,10 @@ class _BreakGameTabState extends State<BreakGameTab> {
             ),
           ],
         ),
+        if (state.completedRounds > 0) ...[
+          const SizedBox(height: 6),
+          _buildCompatibilityBar(state),
+        ],
         const SizedBox(height: 8),
         if (state.phase == SecretRevealPhase.handoffToPartner)
           _buildHandoffShield(ctrl)
@@ -738,6 +744,10 @@ class _BreakGameTabState extends State<BreakGameTab> {
             ),
           ],
         ),
+        if (state.completedRounds > 0) ...[
+          const SizedBox(height: 6),
+          _buildCompatibilityBar(state),
+        ],
         const SizedBox(height: 10),
         if (state.phase == SecretRevealPhase.handoffToPartner)
           _buildHandoffShield(ctrl)
@@ -1059,6 +1069,34 @@ class _BreakGameTabState extends State<BreakGameTab> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCompatibilityBar(BreakGameSessionState state) {
+    final pct = state.compatibilityPercent ?? 0;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A172B),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF7C3AED).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.favorite, size: 15, color: Color(0xFFF472B6)),
+          const SizedBox(width: 6),
+          Text(
+            'التوافق في الجلسة: ${state.matchedRounds} من ${state.completedRounds} ($pct%)',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFE9D5FF),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

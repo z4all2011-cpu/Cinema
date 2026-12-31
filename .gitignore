@@ -46,5 +46,7 @@ app.*.map.json
 
 # Release signing secrets - never commit
 /android/key.properties
+android/key.properties
 *.jks
 *.keystore
+*.p12

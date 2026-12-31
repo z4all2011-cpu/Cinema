@@ -92,7 +92,7 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   String? _catalogError;
 
   bool _resolvingStream = false;
-  TorrentProgress? _torrentProgress;
+  final ValueNotifier<TorrentProgress?> _torrentProgress = ValueNotifier(null);
   String? _nowPlayingTitle;
   String? _currentMediaType;
   String? _currentMediaId;
@@ -104,8 +104,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   int _subFileSeq = 0;
   File? _lastSubFile;
 
-  // مقياس سرعة الإنترنت (يعتمد على سرعة التورنت الفعلية عند وجود تحميل نشط)
-  String _networkSpeedText = 'لا يوجد تحميل نشط';
+  // مقياس سرعة الإنترنت (ValueNotifier لتجنب إعادة بناء الشاشة كاملة كل ثانية)
+  final ValueNotifier<String> _networkSpeedText = ValueNotifier('لا يوجد تحميل نشط');
   bool _isBuffering = false;
   bool _isPlaying = false;
 
@@ -138,10 +138,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
 
     _subs.add(_resolver.progressStream.listen((p) {
       if (!mounted) return;
-      setState(() {
-        _torrentProgress = p;
-        _networkSpeedText = p.formattedSpeed;
-      });
+      _torrentProgress.value = p;
+      _networkSpeedText.value = p.formattedSpeed;
     }));
 
     _subs.add(_player.stream.buffering.listen((buffering) {
@@ -329,9 +327,9 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   }) async {
     final myToken = ++_playRequestToken;
 
+    _torrentProgress.value = null;
     setState(() {
       _resolvingStream = true;
-      _torrentProgress = null;
       _nowPlayingTitle = title;
       _currentMediaType = mediaType;
       _currentMediaId = mediaId;
@@ -451,6 +449,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
 
     if (type == 'drift_check') {
       if (!_sync.isSenderAuthorized(data)) return;
+      // تجاهل تصحيح الانجراف أثناء التخزين المؤقت أو تجهيز البث لتجنب حلقات seek المتكررة
+      if (_isBuffering || _resolvingStream || !_player.state.playing) return;
       final remoteMs = (data['posMs'] as num?)?.toInt();
       if (remoteMs == null) return;
       final diffMs = (_player.state.position.inMilliseconds - remoteMs).abs();
@@ -1092,6 +1092,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
     try {
       _player.dispose();
     } catch (_) {}
+    _torrentProgress.dispose();
+    _networkSpeedText.dispose();
     _searchController.dispose();
     _addonController.dispose();
     _directLinkController.dispose();
@@ -1208,12 +1210,15 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                       children: [
                         const Icon(Icons.wifi, size: 14, color: Colors.cyanAccent),
                         const SizedBox(width: 6),
-                        Text(
-                          'سرعة النت: $_networkSpeedText',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.white,
-                            fontWeight: FontWeight.w500,
+                        ValueListenableBuilder<String>(
+                          valueListenable: _networkSpeedText,
+                          builder: (_, speedText, _) => Text(
+                            'سرعة النت: $speedText',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],
@@ -1230,12 +1235,15 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                       children: [
                         const CircularProgressIndicator(),
                         const SizedBox(height: 12),
-                        Text(
-                          _torrentProgress == null
-                              ? 'جاري تجهيز البث والبحث عن المصادر...'
-                              : 'جاري تحميل التورنت: ${_torrentProgress!.bufferProgress}% • ${_torrentProgress!.seeds} Seeds • ${_torrentProgress!.formattedSpeed}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 12),
+                        ValueListenableBuilder<TorrentProgress?>(
+                          valueListenable: _torrentProgress,
+                          builder: (_, progress, _) => Text(
+                            progress == null
+                                ? 'جاري تجهيز البث والبحث عن المصادر...'
+                                : 'جاري تحميل التورنت: ${progress.bufferProgress}% • ${progress.seeds} Seeds • ${progress.formattedSpeed}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
                       ],
                     ),
@@ -1271,7 +1279,10 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
                   borderRadius: BorderRadius.circular(20),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => _tabIndex = 3),
+                    onTap: () {
+                      _breakGame.clearUnreadActivity();
+                      setState(() => _tabIndex = 3);
+                    },
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       child: Row(
@@ -1403,15 +1414,46 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.movie_filter_outlined), label: 'المكتبة'),
-          NavigationDestination(icon: Icon(Icons.extension_outlined), label: 'إضافات Stremio'),
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'الدردشة'),
-          NavigationDestination(icon: Icon(Icons.sports_esports_outlined), label: 'استراحة'),
-        ],
+      bottomNavigationBar: ListenableBuilder(
+        listenable: _breakGame,
+        builder: (_, _) {
+          if (_tabIndex == 3 && _breakGame.hasUnreadGameActivity) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _tabIndex == 3) {
+                _breakGame.clearUnreadActivity();
+              }
+            });
+          }
+          return NavigationBar(
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (i) {
+              if (i == 3) _breakGame.clearUnreadActivity();
+              setState(() => _tabIndex = i);
+            },
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.movie_filter_outlined),
+                label: 'المكتبة',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.extension_outlined),
+                label: 'إضافات Stremio',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.chat_bubble_outline),
+                label: 'الدردشة',
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: _tabIndex != 3 && _breakGame.hasUnreadGameActivity,
+                  backgroundColor: Colors.pinkAccent,
+                  child: const Icon(Icons.sports_esports_outlined),
+                ),
+                label: 'استراحة',
+              ),
+            ],
+          );
+        },
       ),
     );
   }
