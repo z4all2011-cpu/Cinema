@@ -46,12 +46,12 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="cinemaparty" android:host="join"/>
             </intent-filter>
-            <!-- HTTPS App Link (GitHub Pages invite redirect) -->
+            <!-- HTTPS App Link (GitHub Pages /join invite redirect) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="https" android:host="z4all2011-cpu.github.io" android:pathPrefix="/Cinema"/>
+                <data android:scheme="https" android:host="z4all2011-cpu.github.io" android:pathPrefix="/Cinema/join"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

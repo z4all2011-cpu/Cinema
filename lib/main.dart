@@ -13,6 +13,7 @@ import 'models/stremio_models.dart';
 import 'screens/media_detail_sheet.dart';
 import 'services/app_update_service.dart';
 import 'services/break_game_controller.dart';
+import 'services/invite_link_service.dart';
 import 'services/stremio_service.dart';
 import 'services/stream_resolver_service.dart';
 import 'services/watch_party_sync_service.dart';
@@ -732,28 +733,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
     }
   }
 
-  String? _parseRoomIdFromUri(Uri uri) {
-    final scheme = uri.scheme.toLowerCase();
-    final host = uri.host.toLowerCase();
-    final isCustomScheme = scheme == 'cinemaparty' && host == 'join';
-    final isHttpsInvite = scheme == 'https' &&
-        host == 'z4all2011-cpu.github.io' &&
-        uri.path.startsWith('/Cinema');
-    if (!isCustomScheme && !isHttpsInvite) return null;
-
-    const params = ['room', 'roomId', 'code'];
-    for (final p in params) {
-      final v = uri.queryParameters[p];
-      if (v != null && v.trim().isNotEmpty) {
-        final normalized = v.trim().toUpperCase();
-        if (RegExp(r'^[A-Z0-9]{4,12}$').hasMatch(normalized)) {
-          return normalized;
-        }
-        return null;
-      }
-    }
-    return null;
-  }
+  String? _parseRoomIdFromUri(Uri uri) =>
+      InviteLinkService.parseRoomIdFromUri(uri);
 
   Future<void> _handlePendingRoom() async {
     if (!_isAppReady || _isHandlingDeepLink) return;
@@ -788,11 +769,8 @@ class _HomeWatchPartyScreenState extends State<HomeWatchPartyScreen> {
   }
 
   void _shareRoomLink(String roomCode) {
-    final httpsLink = 'https://z4all2011-cpu.github.io/Cinema/?room=$roomCode';
-    final message =
-        'انضم إليّ في سينما بارتي!\nاضغط على الرابط للانضمام:\n$httpsLink\n\nأو أدخل كود الغرفة: $roomCode';
     SharePlus.instance.share(
-      ShareParams(text: message),
+      ShareParams(text: InviteLinkService.buildShareMessage(roomCode)),
     );
   }
 
